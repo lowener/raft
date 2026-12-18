@@ -28,6 +28,12 @@ struct dense_layout {
   {
     return {len, (offset + batch_id) * len};
   }
+
+  /** The maximum number of elements to select from a row of length `len` (given by `compute`). */
+  static RAFT_DEVICE_INLINE_FUNCTION auto max_k(IdxT len, size_t, const IdxT*) -> IdxT
+  {
+    return len;
+  }
 };
 
 /**
@@ -42,6 +48,35 @@ struct csr_layout {
     -> std::pair<IdxT, IdxT>
   {
     return {indptr[batch_id + 1] - indptr[batch_id], indptr[batch_id]};
+  }
+
+  /** The maximum number of elements to select from a row of length `len` (given by `compute`). */
+  static RAFT_DEVICE_INLINE_FUNCTION auto max_k(IdxT len, size_t, const IdxT*) -> IdxT
+  {
+    return len;
+  }
+};
+
+/**
+ * Row-layout policy for merging the per-block results of a multi-block selection over a CSR matrix.
+ * The merged rows are dense (as in `dense_layout`), but the number of elements to select from row
+ * `i` is still bounded by the length of the original CSR row `[indptr[i], indptr[i+1])`.
+ */
+template <typename IdxT>
+struct csr_merge_layout {
+  static constexpr bool is_uniform = false;
+
+  static RAFT_DEVICE_INLINE_FUNCTION auto compute(IdxT len,
+                                                  size_t offset,
+                                                  size_t batch_id,
+                                                  const IdxT* indptr) -> std::pair<IdxT, size_t>
+  {
+    return dense_layout<IdxT>::compute(len, offset, batch_id, indptr);
+  }
+
+  static RAFT_DEVICE_INLINE_FUNCTION auto max_k(IdxT, size_t batch_id, const IdxT* indptr) -> IdxT
+  {
+    return indptr[batch_id + 1] - indptr[batch_id];
   }
 };
 

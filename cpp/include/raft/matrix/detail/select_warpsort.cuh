@@ -845,7 +845,11 @@ __launch_bounds__(256) RAFT_KERNEL block_kernel(const T* in,
     len = l_len;
   }
   // * trim k if the input is too short
-  k = std::min<int>(k, len);
+  //   A multi-block launch is followed by a merge launch, which reads all k results of every
+  //   block; hence, only the final (single-block) output is trimmed.
+  if (gridDim.x == 1) {
+    k = static_cast<int>(std::min<IdxT>(k, RowLayout::max_k(len, blockIdx.y, in_indptr)));
+  }
 
   // * set up the queue
   extern __shared__ __align__(256) uint8_t smem_buf_bytes[];
@@ -1188,19 +1192,22 @@ void select_k_(bool dry_run,
 
   if (num_of_block > 1) {
     // a second pass to merge the results if necessary
-    launch_setup<WarpSortClass, T, IdxT, select::dense_layout<IdxT>>::kernel(k,
-                                                                             select_min,
-                                                                             batch_size,
-                                                                             k * num_of_block,
-                                                                             1,
-                                                                             block_dim,
-                                                                             smem_size,
-                                                                             tmp_val.data(),
-                                                                             tmp_idx.data(),
-                                                                             nullptr,
-                                                                             out,
-                                                                             out_idx,
-                                                                             stream);
+    using merge_layout = std::conditional_t<RowLayout::is_uniform,
+                                            select::dense_layout<IdxT>,
+                                            select::csr_merge_layout<IdxT>>;
+    launch_setup<WarpSortClass, T, IdxT, merge_layout>::kernel(k,
+                                                               select_min,
+                                                               batch_size,
+                                                               k * num_of_block,
+                                                               1,
+                                                               block_dim,
+                                                               smem_size,
+                                                               tmp_val.data(),
+                                                               tmp_idx.data(),
+                                                               in_indptr,
+                                                               out,
+                                                               out_idx,
+                                                               stream);
   }
 }
 

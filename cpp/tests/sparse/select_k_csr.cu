@@ -38,6 +38,7 @@ struct SelectKCsrInputs {
   float sparsity;
   bool select_min;
   bool customized_indices;
+  raft::matrix::SelectAlgo algo = raft::matrix::SelectAlgo::kAuto;
 };
 
 template <typename T>
@@ -291,7 +292,7 @@ class SelectKCsrTest : public ::testing::TestWithParam<SelectKCsrInputs<index_t>
       handle,
       [&](raft::resources const& h) {
         raft::sparse::matrix::select_k(
-          h, in_val, in_idx, out_val, out_idx, params.select_min, true);
+          h, in_val, in_idx, out_val, out_idx, params.select_min, true, params.algo);
       },
       raft::alloc_behavior::ARGUMENT_DRIVEN);
 
@@ -333,6 +334,8 @@ TEST_P(SelectKCsrTest_float_int, Result) { Run(); }
 
 using SelectKCsrTest_double_int64 = SelectKCsrTest<double, int64_t>;
 TEST_P(SelectKCsrTest_double_int64, Result) { Run(); }
+
+using raft::matrix::SelectAlgo;
 
 template <typename index_t>
 const std::vector<SelectKCsrInputs<index_t>> selectk_inputs = {
@@ -379,7 +382,21 @@ const std::vector<SelectKCsrInputs<index_t>> selectk_inputs = {
   {2048, 1024 * 10, 1000, 0.2, false, false},  // kRadix11bitsExtraPass
   {2048, 1024 * 10, 1000, 0.3, false, true},
   {2048, 1024 * 10, 2100, 0.1, false, false},  // kRadix11bitsExtraPass
-  {2048, 1024 * 10, 2100, 0.2, false, true}};
+  {2048, 1024 * 10, 2100, 0.2, false, true},
+  // Few wide rows make warpsort split every row across multiple blocks, while the low sparsity
+  // makes the rows shorter than k (all of them in the first case, about half in the second).
+  {10, 1024 * 100, 32, 0.0001, true, false, SelectAlgo::kWarpImmediate},
+  {16, 1024 * 100, 64, 0.0006, false, true, SelectAlgo::kWarpImmediate},
+  {10, 1024 * 100, 32, 0.0001, false, true, SelectAlgo::kWarpFiltered},
+  {16, 1024 * 100, 64, 0.0006, true, false, SelectAlgo::kWarpFiltered},
+  {10, 1024 * 100, 32, 0.0001, true, true, SelectAlgo::kWarpDistributed},
+  {16, 1024 * 100, 64, 0.0006, false, false, SelectAlgo::kWarpDistributed},
+  {10, 1024 * 100, 32, 0.0001, false, false, SelectAlgo::kWarpDistributedShm},
+  {16, 1024 * 100, 64, 0.0006, true, true, SelectAlgo::kWarpDistributedShm},
+  {10, 1024 * 100, 256, 0.001, true, false, SelectAlgo::kWarpAuto},
+  {16, 1024 * 100, 64, 0.0006, false, true, SelectAlgo::kWarpAuto},
+  {10, 1024 * 100, 32, 0.0001, true, false},  // kWarpDistributedShm
+  {10, 1024 * 100, 32, 0.0001, false, true}};
 
 INSTANTIATE_TEST_CASE_P(SelectKCsrTest,
                         SelectKCsrTest_float_int,
